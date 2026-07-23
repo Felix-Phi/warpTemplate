@@ -26,8 +26,30 @@ dependencies = [
     "scipy>=1.9",
     "astropy>=5.1",
     "sncosmo>=2.0",
-    "matplotlib>=3.7"
+    "extinction>=0.4",
+    "matplotlib>=3.7",
+    "pandas>=1.5",
+    "skysurvey>=0.31,<0.32",
+    "pyarrow>=10",
+    "h5py>=3.8"
 ]
 
-[tool.setuptools.packages.find]
-where = ["."]
+[project.optional-dependencies]
+classification = [
+    "scikit-learn>=1.1",
+    "lightgbm>=3.3",
+    "lcdata>=1.1",
+    "torch>=2.0",
+    "seaborn>=0.12",
+    "jupyterlab>=4",
+    "supernnova>=3.0"
+]
+
+[tool.setuptools]
+packages = ["warpTemplate", "warpTemplate.config"]
+
+[tool.setuptools.package-dir]
+warpTemplate = "."
+
+[tool.setuptools.package-data]
+warpTemplate = ["config/*.json"]

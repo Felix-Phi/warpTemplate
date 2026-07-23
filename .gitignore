@@ -1,0 +1,18 @@
+__pycache__/
+*.py[cod]
+
+build/
+dist/
+*.egg-info/
+
+*.aux
+*.fdb_latexmk
+*.fls
+*.log
+*.out
+*.synctex.gz
+*.toc
+
+# Classifier splits, checkpoints, predictions, metrics, and figures are reproducible.
+classification_splits/
+classifier_runs/
