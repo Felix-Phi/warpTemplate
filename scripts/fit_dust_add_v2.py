@@ -81,6 +81,7 @@ slow, and the delta_c initial guess should be blue-biased)
 """
 
 import argparse
+import json
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -92,13 +93,17 @@ import sncosmo
 import extinction
 from scipy import optimize, stats
 
-from warptemplate import WarpfitTemplateLoader, register_all
+from warptemplate import WarpfitTemplateLoader, add_warpclasses, register_all
 
 # Re-use the infrastructure from the comparison script
 from compare_data_template_colors_v6 import (
+    N_CLASSES, WARP_MAP_EXTENDED, WARP_MAP_WIDE, WARP_MAP_ALL,
+    _build_combined_class_map, _ALL_MAPPED_NARROW, WIDE_CLASS_MAP,
+    E_CLASSES, W_CLASSES, A_CLASSES, CLASS_MAP,
+    NARROW_Z_LIMITS, DEFAULT_Z_LIMITS,
     get_class_name, resolve_constituent_narrow_classes,
-    load_observed_sn_data_multi,
-    generate_redshifted_colors,
+    load_observed_sn_data, load_observed_sn_data_multi,
+    evaluate_template_at_redshift, generate_redshifted_colors,
     _publication_rcparams,
 )
 
@@ -645,7 +650,7 @@ def analyze_class_offset_extinction(class_name: str, args: argparse.Namespace) -
         )
 
         if fit_result is None:
-            print("    Fit failed")
+            print(f"    Fit failed")
             continue
 
         print(f"    Best fit: \u0394c = {fit_result.delta_c:+.4f}, "
@@ -811,3 +816,5 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+
+    

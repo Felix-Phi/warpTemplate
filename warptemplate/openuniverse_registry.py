@@ -1,38 +1,35 @@
 #!/usr/bin/env python
 # coding: utf-8
 
-"""Load the two OpenUniverse2024 base SEDs used by Warp v4 into sncosmo.
+"""
+Module: openuniverse_registry.py
 
-Registration is explicit through :func:`register_all` so importing
-``warptemplate`` never reads large data files or writes a cache.
+Lädt OpenUniverse2024-Templates und registriert sie in sncosmo.
+Import des Moduls genügt zur Registrierung; alternativ `register_all()`
+explizit aufrufen.
 """
 
 import os
 import pickle
 import hashlib
 import warnings
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import sncosmo
+import matplotlib.pyplot as plt
 
 
 # -----------------------------------------------------------------------------
 # Konfiguration
 # -----------------------------------------------------------------------------
 
-BASE_DIR = os.environ.get(
-    "WARPTEMPLATE_OPENUNIVERSE_DIR",
-    str(Path(__file__).resolve().parents[2] / "data" / "openuniverse_templates"),
-)
+BASE_DIR = '/Users/jnordin/data/openUniverse24/MODELS-1_TRANSIENT_SED'
 THRESHOLD = 0.01
 
 # Cache-Verzeichnis für serialisierte Source-Objekte
-_CACHE_DIR = os.environ.get(
-    "WARPTEMPLATE_CACHE_DIR",
-    os.path.join(os.path.expanduser("~"), ".cache", "sncosmo_openuniverse"),
-)
+_CACHE_DIR = os.path.join(os.path.expanduser('~'), '.cache', 'sncosmo_openuniverse')
+os.makedirs(_CACHE_DIR, exist_ok=True)
 
 MODEL_REGISTRY = {
     'tde-at2019qiz-ou': {
@@ -107,15 +104,6 @@ def _build_source(name, path, threshold=THRESHOLD, use_cache=True):
     file_hash = _compute_file_hash(path)
     cache_path = os.path.join(_CACHE_DIR, f"{name}_{file_hash}.pkl")
 
-    # Cache creation is deliberately lazy so importing ``warptemplate`` never
-    # writes to the user's home directory. An unwritable cache is non-fatal.
-    if use_cache:
-        try:
-            os.makedirs(_CACHE_DIR, exist_ok=True)
-        except OSError as error:
-            warnings.warn(f"OpenUniverse cache disabled: {error}")
-            use_cache = False
-
     if use_cache and os.path.exists(cache_path):
         with open(cache_path, 'rb') as f:
             source = pickle.load(f)
@@ -135,22 +123,13 @@ def _build_source(name, path, threshold=THRESHOLD, use_cache=True):
     return source
 
 
-def register_model(
-    name,
-    model_config,
-    base_dir=BASE_DIR,
-    force=True,
-    use_cache=True,
-    strict=False,
-):
+def register_model(name, model_config, base_dir=BASE_DIR, force=True, use_cache=True):
     """
     Einzelnes Modell laden und in sncosmo registrieren.
     """
     path = os.path.join(base_dir, model_config['dir'], model_config['fname'])
 
     if not os.path.exists(path):
-        if strict:
-            raise FileNotFoundError(path)
         warnings.warn(f"Datei nicht gefunden: {path}")
         return False
 
@@ -170,56 +149,16 @@ def register_model(
     return True
 
 
-def register_all(
-    base_dir=BASE_DIR,
-    force=True,
-    use_cache=True,
-    strict=False,
-):
+def register_all(base_dir=BASE_DIR, force=True, use_cache=True):
     """
     Alle konfigurierten Modelle registrieren.
     """
     success = {}
     for name, config in MODEL_REGISTRY.items():
         success[name] = register_model(
-            name,
-            config,
-            base_dir=base_dir,
-            force=force,
-            use_cache=use_cache,
-            strict=strict,
+            name, config, base_dir=base_dir, force=force, use_cache=use_cache
         )
     return success
-
-
-def ensure_registered(
-    name,
-    base_dir=BASE_DIR,
-    *,
-    use_cache=True,
-):
-    """Register a known OpenUniverse source on first use.
-
-    Unknown names are left to sncosmo's normal registry handling. A known name
-    with missing external SED data raises ``FileNotFoundError`` with the exact
-    expected path instead of an opaque registry error.
-    """
-
-    normalized_name = str(name).lower()
-    if normalized_name not in MODEL_REGISTRY:
-        return False
-    try:
-        sncosmo.get_source(normalized_name)
-        return True
-    except Exception:
-        return register_model(
-            normalized_name,
-            MODEL_REGISTRY[normalized_name],
-            base_dir=base_dir,
-            force=True,
-            use_cache=use_cache,
-            strict=True,
-        )
 
 
 def get_registered_names():
@@ -237,8 +176,6 @@ def get_registered_names():
 
 def plot_diagnostics(name, base_dir=BASE_DIR):
     """Diagnostische Plots für ein Modell (vor Registrierung)."""
-    import matplotlib.pyplot as plt
-
     config = MODEL_REGISTRY.get(name)
     if not config:
         raise ValueError(f"Unbekanntes Modell: {name}")
@@ -246,31 +183,29 @@ def plot_diagnostics(name, base_dir=BASE_DIR):
     path = os.path.join(base_dir, config['dir'], config['fname'])
     phase, wave, flux, meta = _load_sed_data(path)
 
+    pivoted = pd.DataFrame(flux, index=phase, columns=wave)
+
     fig, axes = plt.subplots(2, 2, figsize=(10, 8))
 
     # Phase coverage
     phase_max = pd.Series(np.max(np.abs(flux), axis=1), index=phase)
     axes[0, 0].plot(phase, phase_max, '.', ms=1)
     axes[0, 0].axhline(y=phase_max.max() * THRESHOLD, color='r', ls='--')
-    axes[0, 0].set_xlabel('phase')
-    axes[0, 0].set_ylabel('max |flux|')
+    axes[0, 0].set_xlabel('phase'); axes[0, 0].set_ylabel('max |flux|')
 
     # Wavelength coverage
     wave_max = pd.Series(np.max(np.abs(flux), axis=0), index=wave)
     axes[0, 1].plot(wave, wave_max, '.', ms=1)
     axes[0, 1].axhline(y=wave_max.max() * THRESHOLD, color='r', ls='--')
-    axes[0, 1].set_xlabel('wavelength')
-    axes[0, 1].set_ylabel('max |flux|')
+    axes[0, 1].set_xlabel('wavelength'); axes[0, 1].set_ylabel('max |flux|')
 
     # ZTF light curves
     source = sncosmo.TimeSeriesSource(phase, wave, flux, name=name)
     axes[1, 0].plot(phase, source.bandflux('ztfg', phase))
-    axes[1, 0].set_xlabel('phase')
-    axes[1, 0].set_ylabel('ztfg flux')
+    axes[1, 0].set_xlabel('phase'); axes[1, 0].set_ylabel('ztfg flux')
 
     axes[1, 1].plot(phase, source.bandflux('ztfi', phase))
-    axes[1, 1].set_xlabel('phase')
-    axes[1, 1].set_ylabel('ztfi flux')
+    axes[1, 1].set_xlabel('phase'); axes[1, 1].set_ylabel('ztfi flux')
 
     plt.tight_layout()
     plt.suptitle(f"{name}: {meta['cut_shape']}", y=1.02)
@@ -301,8 +236,6 @@ if __name__ == '__main__':
     args = parser.parse_args()
 
     if args.plot:
-        import matplotlib.pyplot as plt
-
         fig = plot_diagnostics(args.plot)
         plt.show()
 

@@ -19,6 +19,7 @@ from typing import Literal
 
 import numpy as np
 from scipy.linalg import cho_factor, cho_solve, LinAlgError
+from scipy.optimize import minimize_scalar
 
 
 # ---------------------------------------------------------------------------
@@ -81,8 +82,8 @@ def get_peak_colors(
     colout = {}
     for col in colors:
         if col[0] in results and col[1] in results:
-            colout[prefix+"{}-{}".format(col[0],col[1])] = -2.5 * np.log10(
-                results[col[0]].peak_flux / results[col[1]].peak_flux
+            colout[prefix+"{}-{}".format(col[0],col[1])] = -2.5 * np.log10( 
+                results[col[0]].peak_flux / results[col[1]].peak_flux 
                 )
             colout[prefix+"{}-{}_err".format(col[0],col[1])] = 1.085736 * np.sqrt(
                 (results[col[0]].peak_flux_err / results[col[0]].peak_flux)**2 +
@@ -90,16 +91,16 @@ def get_peak_colors(
             )
             colout[prefix+"{}-{}_dt".format(col[0],col[1])] = results[col[0]].peak_time - results[col[1]].peak_time
             colout[prefix+"{}_n_eff_before_peak".format( col[0] )] = results[col[0]].n_eff_before_peak
-            colout[prefix+"{}_n_eff_after_peak".format( col[0] )] =results[col[0]].n_eff_after_peak
-            colout[prefix+"{}_n_clipped".format( col[0] )] =  results[col[0]].n_clipped
+            colout[prefix+"{}_n_eff_after_peak".format( col[0] )] =results[col[0]].n_eff_after_peak 
+            colout[prefix+"{}_n_clipped".format( col[0] )] =  results[col[0]].n_clipped 
             colout[prefix+"{}_n_eff_before_peak".format( col[1] )] = results[col[1]].n_eff_before_peak
-            colout[prefix+"{}_n_eff_after_peak".format( col[1] )] =results[col[1]].n_eff_after_peak
+            colout[prefix+"{}_n_eff_after_peak".format( col[1] )] =results[col[1]].n_eff_after_peak 
             colout[prefix+"{}_n_clipped".format( col[1] )] =  results[col[1]].n_clipped
             colout[prefix+"{}_n_count".format( col[0] )] =  sum( results[col[0]].mask )
             colout[prefix+"{}_n_count".format( col[1] )] =  sum( results[col[1]].mask )
             if (
-                results[col[0]].n_eff_before_peak < min_eff_points or
-                results[col[0]].n_eff_after_peak < min_eff_points or
+                results[col[0]].n_eff_before_peak < min_eff_points or 
+                results[col[0]].n_eff_after_peak < min_eff_points or 
                 results[col[1]].n_eff_before_peak < min_eff_points or
                 results[col[1]].n_eff_after_peak < min_eff_points
             ):
@@ -686,3 +687,6 @@ if __name__ == "__main__":
     )
     import matplotlib.pyplot as plt
     plt.show()
+
+    
+

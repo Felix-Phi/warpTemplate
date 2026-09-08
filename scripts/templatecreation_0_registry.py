@@ -7,6 +7,7 @@ Presumably, these will need to be added when simulating as well if so wanted.
 """
 
 import os
+import numpy as np
 import pandas as pd
 import sncosmo
 import matplotlib.pyplot as plt
@@ -21,14 +22,14 @@ def load_and_register_templates(bdir, modinfo, threshold=0.01, plot=True):
         print(name)
         path = os.path.join(bdir, tempdata['dir'], tempdata['fname'])
         print(path)
-
+        
         df = pd.read_csv(
             path,
             sep=r'\s+',
             skiprows=2,
             names=['phase', 'wavelength', 'flux']
         )
-
+        
         # Base restructure
         pivoted = df.pivot(index='phase', columns='wavelength', values='flux')
         print(pivoted.shape)
@@ -99,10 +100,10 @@ def load_and_register_templates(bdir, modinfo, threshold=0.01, plot=True):
 def main():
     # Configuration
     threshold = 0.01  # Extract phases/wavelengths where flux < threshold * peak
-
+    
     # Base directory for extracted data
     bdir = '/Users/jnordin/data/openUniverse24/MODELS-1_TRANSIENT_SED'
-
+    
     # Model definitions
     modinfo = {
         # TDE AT2019qiz: Hung et al. 2021, Nicholl et al. 2020

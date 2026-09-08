@@ -45,7 +45,7 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
-from warptemplate import WarpfitTemplateLoader, register_all
+from warptemplate import WarpfitTemplateLoader, add_warpclasses, register_all
 
 
 # -----------------------------------------------------------------------------
@@ -249,31 +249,31 @@ def load_observed_sn_data(class_name: str, fit_json: Path,
                           z_limits: tuple | None = None,
                           peak_good_only: bool = True) -> list[dict]:
     """Extract per-SN observed colors and redshifts from fit results.
-
+    
     Returns list of dicts with keys: z, color_{key}, id, peak_good, etc.
     One entry per SN (not per model fit).
     """
     with open(fit_json) as f:
         results = json.load(f)
-
+    
     # Collect best fit per SN across models
     sn_data = {}
-
+    
     for modelname, model_results in results.items():
         for res in model_results:
             if not res.get('success', False):
                 continue
             if peak_good_only and not res.get('peak_good', False):
                 continue
-
+            
             z = float(res.get('z', res.get('redshift', np.nan)))
             if not np.isfinite(z):
                 continue
             if z_limits is not None and not (z_limits[0] <= z <= z_limits[1]):
                 continue
-
+            
             snid = res['id']
-
+            
             # Initialize SN entry if new
             if snid not in sn_data:
                 sn_data[snid] = {
@@ -286,13 +286,13 @@ def load_observed_sn_data(class_name: str, fit_json: Path,
                     'best_chidof': np.inf,
                     'best_model': None,
                 }
-
+            
             # Track best-fitting model by chi2/dof
             chidof = res.get('chidof', res.get('chisq', np.inf) / max(res.get('ndof', 1), 1))
             if chidof < sn_data[snid]['best_chidof']:
                 sn_data[snid]['best_chidof'] = chidof
                 sn_data[snid]['best_model'] = modelname
-
+            
             # Collect all available colors (may appear from multiple models)
             for k, v in res.items():
                 if k.startswith('peak_gp_') and np.isfinite(v):
@@ -301,7 +301,7 @@ def load_observed_sn_data(class_name: str, fit_json: Path,
                     if color_key not in sn_data[snid]['colors'] or chidof < sn_data[snid].get(f'_chidof_{color_key}', np.inf):
                         sn_data[snid]['colors'][color_key] = float(v)
                         sn_data[snid][f'_chidof_{color_key}'] = chidof
-
+    
     return list(sn_data.values())
 
 
@@ -368,7 +368,7 @@ def load_observed_sn_data_multi(constituent_classes: list[str], fit_json_pattern
 def evaluate_template_at_redshift(template: dict, band1: str, band2: str,
                                   z: float, rest_phase: float = 0) -> float | None:
     """Evaluate template color at observed frame for given redshift.
-
+    
     Parameters
     ----------
     template : dict
@@ -379,7 +379,7 @@ def evaluate_template_at_redshift(template: dict, band1: str, band2: str,
         Redshift
     rest_phase : float
         Phase in rest-frame days relative to peak
-
+        
     Returns
     -------
     Observed color (band1 - band2) or None if evaluation fails
@@ -389,7 +389,7 @@ def evaluate_template_at_redshift(template: dict, band1: str, band2: str,
     # Ensure float type for sncosmo C extensions
     z = float(z)
     rest_phase = float(rest_phase)
-
+    
     try:
         inz = float(mod.get('z'))  # Also ensure float on retrieval
     except (TypeError, ValueError):
@@ -400,16 +400,16 @@ def evaluate_template_at_redshift(template: dict, band1: str, band2: str,
         mod.set(z=z)
         # Observer-frame phase = rest-frame phase * (1+z)
         obs_phase = rest_phase * (1 + z)
-
+        
         mag1 = mod.bandmag(band1, "ab", obs_phase)
         mag2 = mod.bandmag(band2, "ab", obs_phase)
         color = mag1 - mag2
         mod.set(z=inz)
-
+        
         if not np.isfinite(color) or color < -20:  # Unphysical cutoff
             return None
         return float(color)
-
+        
     except (ValueError, RuntimeError):
         # Filter coverage issues, extrapolation, etc.
         mod.set(z=inz)
@@ -421,26 +421,28 @@ def generate_redshifted_colors(templates: list[dict], band1: str, band2: str,
                                n_draw_per_z: int | None = None,
                                random_seed: int | None = None) -> np.ndarray:
     """Generate colors by evaluating templates at matching redshifts.
-
+    
     For each z in z_values, draws templates (with or without replacement)
     and evaluates at that redshift. Returns array of colors aligned with z_values.
     """
     if len(templates) == 0 or len(z_values) == 0:
         return np.array([])
-
+    
     rng = np.random.default_rng(random_seed)
-
+    
     # Determine draws: if more templates than redshifts, sample without replacement
     # per z; otherwise allow repeats or use all templates
     n_templates = len(templates)
+    n_z = len(z_values)
+    
     if n_draw_per_z is None:
         # Default: use all templates at each redshift (N_templates * N_z samples)
         n_draw_per_z = n_templates
+    
 
-
-
+    
     colors = []
-
+    
     for z in z_values:
         z = float(z)
         # Draw template indices for this redshift
@@ -448,7 +450,7 @@ def generate_redshifted_colors(templates: list[dict], band1: str, band2: str,
             indices = np.arange(n_templates)
         else:
             indices = rng.choice(n_templates, size=n_draw_per_z, replace=False)
-
+        
         for idx in indices:
             col = evaluate_template_at_redshift(templates[idx], band1, band2, z, rest_phase)
             if col is not None:
@@ -457,11 +459,11 @@ def generate_redshifted_colors(templates: list[dict], band1: str, band2: str,
                     'color': col,
                     'template_idx': int(idx),
                 })
-
+    
     # Return structured array for z-alignment in analysis
     if len(colors) == 0:
         return np.array([])
-
+    
     return np.array([(c['z'], c['color'], c['template_idx']) for c in colors],
                     dtype=[('z', float), ('color', float), ('template_idx', int)])
 
@@ -473,39 +475,39 @@ def generate_redshifted_colors(templates: list[dict], band1: str, band2: str,
 def compute_redshift_binned_stats(obs_data: list[dict], model_colors: np.ndarray,
                                   color_key: str, n_z_bins: int = 4) -> dict:
     """Compare distributions within redshift bins.
-
+    
     Accounts for evolution: templates and data must match per-bin.
     """
     if len(model_colors) == 0 or len(obs_data) == 0:
         return {}
-
+    
     # Extract observed z and color
     obs_z = np.array([s['z'] for s in obs_data])
     obs_color = np.array([s['colors'].get(color_key, np.nan) for s in obs_data])
     valid = np.isfinite(obs_color)
     obs_z, obs_color = obs_z[valid], obs_color[valid]
-
+    
     # Redshift bins
     z_edges = np.quantile(obs_z, np.linspace(0, 1, n_z_bins + 1))
     z_edges[0] -= 0.001  # Ensure coverage
     z_edges[-1] += 0.001
-
+    
     bin_stats = []
-
+    
     for i in range(n_z_bins):
         z_lo, z_hi = z_edges[i], z_edges[i+1]
-
+        
         obs_mask = (obs_z >= z_lo) & (obs_z < z_hi)
         mod_mask = (model_colors['z'] >= z_lo) & (model_colors['z'] < z_hi)
-
+        
         obs_bin = obs_color[obs_mask]
         mod_bin = model_colors['color'][mod_mask]
-
+        
         if len(obs_bin) < 3 or len(mod_bin) < 3:
             continue
-
+        
         ks_stat, ks_p = stats.ks_2samp(obs_bin, mod_bin)
-
+        
         bin_stats.append({
             'z_bin': i,
             'z_lo': float(z_lo),
@@ -520,25 +522,26 @@ def compute_redshift_binned_stats(obs_data: list[dict], model_colors: np.ndarray
             'ks_pvalue': float(ks_p),
             'delta_mean': float(np.mean(mod_bin) - np.mean(obs_bin)),
         })
-
+    
     return {'z_edges': z_edges.tolist(), 'bins': bin_stats}
 
 
 def compute_global_weighted_stats(obs_data: list[dict], model_colors: np.ndarray,
                                   color_key: str) -> dict:
     """Global comparison of observed and template color distributions."""
+    obs_z = np.array([s['z'] for s in obs_data])
     obs_color = np.array([s['colors'].get(color_key, np.nan) for s in obs_data])
     valid = np.isfinite(obs_color)
     obs_color = obs_color[valid]
-
+    
     if len(obs_color) == 0 or len(model_colors) == 0:
         return {}
-
+    
     mod_color = model_colors['color']
-
+    
     # Direct comparison: templates evaluated at matching redshifts, no reweighting
     ks_stat, ks_p = stats.ks_2samp(obs_color, mod_color)
-
+    
     return {
         'n_obs': len(obs_color),
         'n_mod': len(mod_color),
@@ -567,27 +570,27 @@ def plot_color_diagnostics(obs_data: list[dict],
     """Generate focused histogram diagnostics with statistical annotations."""
     obs_color = np.array([s['colors'].get(color_key, np.nan) for s in obs_data])
     obs_color = obs_color[np.isfinite(obs_color)]
-
+    
     mod_collections = {
         'Observed': (None, '#1a1a1a', None),  # Dark gray, no hatch
         'Raw': (raw_model_colors, '#4C72B0', None),
         'Harmonized': (harm_model_colors, '#55A868', '//'),
         'Randomized': (draw_model_colors, '#C44E52', '\\\\'),
     }
-
+    
     fig, axes = plt.subplots(2, 2, figsize=(10, 8),
                             gridspec_kw={'height_ratios': [3, 1], 'width_ratios': [3, 1]})
     ax_main = axes[0, 0]
     ax_resid = axes[1, 0]
     ax_legend = axes[0, 1]
     ax_stats = axes[1, 1]
-
+    
     # Common binning
     all_colors = [obs_color]
     for _, (mod_cols, _, _) in mod_collections.items():
         if mod_cols is not None and len(mod_cols) > 0:
             all_colors.append(mod_cols['color'])
-
+    
     c_min = min(c.min() for c in all_colors)
     c_max = max(c.max() for c in all_colors)
     c_pad = 0.05 * (c_max - c_min)
@@ -595,29 +598,29 @@ def plot_color_diagnostics(obs_data: list[dict],
     x_grid = np.linspace(bins[0], bins[-1], 500)
     bin_centers = 0.5 * (bins[:-1] + bins[1:])
     bin_width = bins[1] - bins[0]
-
+    
     # Main: filled histograms with stepped edges
     from scipy.stats import gaussian_kde
-
+    
     hist_obs, _ = np.histogram(obs_color, bins=bins, density=True)
-
+    
     # Plot observed as reference: filled with solid edge
     ax_main.fill_between(bin_centers, hist_obs, alpha=0.25, color='#1a1a1a', step='mid')
     ax_main.step(bin_centers, hist_obs, where='mid', color='#1a1a1a', lw=2.5, label='Observed')
-
+    
     kde_obs = gaussian_kde(obs_color, bw_method='scott')
     ax_main.plot(x_grid, kde_obs(x_grid), 'k-', lw=1.5, alpha=0.7, zorder=5)
-
+    
     for label, (mod_cols, color, hatch) in mod_collections.items():
         if label == 'Observed' or mod_cols is None or len(mod_cols) == 0:
             continue
-
+        
         mod_c = mod_cols['color']
         hist_mod, _ = np.histogram(mod_c, bins=bins, density=True)
-
+        
         # Filled histogram with transparency
         ax_main.fill_between(bin_centers, hist_mod, alpha=0.2, color=color, step='mid')
-
+        
         # Distinct edge styling
         if hatch:
             # For hatched: show edge as thick line with pattern
@@ -627,58 +630,58 @@ def plot_color_diagnostics(obs_data: list[dict],
         else:
             ax_main.step(bin_centers, hist_mod, where='mid', color=color, lw=2.5,
                         label=label, zorder=4)
-
+        
         # KDE overlay
         kde_mod = gaussian_kde(mod_c, bw_method='scott')
         ax_main.plot(x_grid, kde_mod(x_grid), color=color, lw=1.5, ls='--', alpha=0.8, zorder=5)
-
+    
     ax_main.set_xlabel(f'{color_key} (mag)')
     ax_main.set_ylabel('Probability density')
     ax_main.set_title(f'{class_name}: {color_key}')
     ax_main.set_xlim(bins[0], bins[-1])
-
+    
     # Residuals: KDE differences
     ax_resid.axhline(0, color='black', lw=0.5, alpha=0.5)
-
+    
     for label, (mod_cols, color, hatch) in mod_collections.items():
         if label == 'Observed' or mod_cols is None or len(mod_cols) == 0:
             continue
-
+        
         kde_mod = gaussian_kde(mod_cols['color'], bw_method='scott')
         resid = kde_mod(x_grid) - kde_obs(x_grid)
         ax_resid.plot(x_grid, resid, color=color, lw=2, label=label)
-
+    
     ax_resid.set_xlabel(f'{color_key} (mag)')
     ax_resid.set_ylabel('ΔKDE (model − obs)')
     ax_resid.set_xlim(bins[0], bins[-1])
-
+    
     # Legend panel with full entries
     ax_legend.axis('off')
     handles, labels = ax_main.get_legend_handles_labels()
     # Deduplicate and order
     seen = {}
     ordered_handles = []
-    for handle, label in zip(handles, labels):
-        if label not in seen:
-            seen[label] = handle
-            ordered_handles.append((handle, label))
+    for h, l in zip(handles, labels):
+        if l not in seen:
+            seen[l] = h
+            ordered_handles.append((h, l))
     # Reorder: Observed first, then models
     order = ['Observed', 'Raw', 'Harmonized', 'Randomized']
     ordered = []
     for o in order:
-        for handle, label in ordered_handles:
-            if label == o:
-                ordered.append((handle, label))
+        for h, l in ordered_handles:
+            if l == o:
+                ordered.append((h, l))
                 break
-    ax_legend.legend([handle for handle, _ in ordered], [label for _, label in ordered],
+    ax_legend.legend([h for h, _ in ordered], [l for _, l in ordered],
                     loc='center', frameon=False, fontsize=10,
                     title='Distribution', title_fontsize=11)
-
+    
     # Statistics panel
     ax_stats.axis('off')
-
+    
     stat_lines = [f"{color_key}", f"N(obs) = {len(obs_color):d}", ""]
-
+    
     for label, (mod_cols, _, _) in mod_collections.items():
         if label == 'Observed':
             data = obs_color
@@ -686,7 +689,7 @@ def plot_color_diagnostics(obs_data: list[dict],
             continue
         else:
             data = mod_cols['color']
-
+        
         stat_lines.extend([
             f"{label}:",
             f"  μ = {np.mean(data):.3f}",
@@ -694,32 +697,32 @@ def plot_color_diagnostics(obs_data: list[dict],
             f"  med = {np.median(data):.3f}",
             f"  IQR = {np.percentile(data, 75) - np.percentile(data, 25):.3f}",
         ])
-
+        
         if label != 'Observed' and 'global' in stats:
             g = stats['global']
             if 'ks_stat' in g:
                 stat_lines.append(f"  KS = {g['ks_stat']:.3f} (p={g['ks_pvalue']:.3g})")
         stat_lines.append("")
-
+    
     if 'z_binned' in stats and len(stats['z_binned'].get('bins', [])) > 0:
         bins_data = stats['z_binned']['bins']
         stat_lines.append("Δμ by z-bin:")
         for b in bins_data:
             stat_lines.append(f"  [{b['z_lo']:.2f},{b['z_hi']:.2f}]: {b['delta_mean']:+.3f}")
-
+    
     ax_stats.text(0.05, 0.95, '\n'.join(stat_lines), transform=ax_stats.transAxes,
                  fontsize=7.5, verticalalignment='top', fontfamily='monospace',
                  linespacing=1.3,
                  bbox=dict(boxstyle='round,pad=0.3', facecolor='whitesmoke', alpha=0.8))
-
+    
     plt.tight_layout()
-
+    
     safe_name = class_name.replace('/', '')
     safe_color = color_key.replace('/', '-')
     outpath = outdir / f"diag_hist_{safe_name}_{safe_color}.pdf"
     plt.savefig(outpath, dpi=300, bbox_inches='tight')
     plt.close(fig)
-
+    
     return outpath
 
 
@@ -864,47 +867,47 @@ def plot_redshift_color_comparison(obs_data: list[dict],
                                    color_key: str, class_name: str,
                                    outdir: Path, stats: dict) -> Path:
     """Generate redshift-aware comparison plot."""
-
+    
     obs_z = np.array([s['z'] for s in obs_data])
     obs_color = np.array([s['colors'].get(color_key, np.nan) for s in obs_data])
     valid = np.isfinite(obs_color)
     obs_z, obs_color = obs_z[valid], obs_color[valid]
-
+    
     # Determine plot limits
     all_colors = [obs_color]
     all_z = [obs_z]
     labels = []
     colors = []
-
+    
     mod_collections = {
         'raw': (raw_model_colors, '#4C72B0', 'Raw'),
         'harmonize': (harm_model_colors, '#55A868', 'Harmonized'),
         'draw': (draw_model_colors, '#C44E52', 'Randomized'),
     }
-
+    
     for mode, (mod_cols, color, label) in mod_collections.items():
         if mod_cols is not None and len(mod_cols) > 0:
             all_z.append(mod_cols['z'])
             all_colors.append(mod_cols['color'])
             labels.append(label)
             colors.append(color)
-
+    
     z_min, z_max = min(z.min() for z in all_z), max(z.max() for z in all_z)
     c_min, c_max = min(c.min() for c in all_colors), max(c.max() for c in all_colors)
     # Extend color range by 10%
     c_pad = 0.1 * (c_max - c_min)
     c_min -= c_pad
     c_max += c_pad
-
+    
     fig = plt.figure(figsize=(12, 10))
     gs = fig.add_gridspec(3, 3, height_ratios=[2, 2, 1], width_ratios=[2, 2, 1])
-
+    
     # Main: color vs redshift scatter with density
     ax_scatter = fig.add_subplot(gs[0:2, 0:2])
-
+    
     # Observed data with error bars (bootstrap or measurement error if available)
     ax_scatter.scatter(obs_z, obs_color, c='black', s=30, alpha=0.6, label='Observed', zorder=5)
-
+    
     # Running statistics for observed
     z_sort = np.argsort(obs_z)
     z_binned = np.array_split(obs_z[z_sort], max(len(obs_z)//20, 3))
@@ -914,17 +917,17 @@ def plot_redshift_color_comparison(obs_data: list[dict],
     c_stds = [np.std(cb) for cb in c_binned]
     ax_scatter.errorbar(z_centers, c_means, yerr=c_stds, fmt='o', color='black',
                        markersize=8, capsize=3, label='Observed binned', zorder=6)
-
+    
     # Template predictions
     for mode, (mod_cols, color, label) in mod_collections.items():
         if mod_cols is None or len(mod_cols) == 0:
             continue
-
+        
         # Subsample for visibility if too many points
         plot_idx = np.random.choice(len(mod_cols), size=min(len(mod_cols), 2000), replace=False)
         ax_scatter.scatter(mod_cols['z'][plot_idx], mod_cols['color'][plot_idx],
                           c=color, s=5, alpha=0.3, label=label)
-
+        
         # Binned template statistics
         mod_sort = np.argsort(mod_cols['z'])
         mod_zb = np.array_split(mod_cols['z'][mod_sort], max(len(mod_cols)//500, 3))
@@ -934,27 +937,27 @@ def plot_redshift_color_comparison(obs_data: list[dict],
         mod_cs = [np.std(cb) for cb in mod_cb]
         ax_scatter.errorbar(mod_zc, mod_cm, yerr=mod_cs, fmt='s', color=color,
                            markersize=6, capsize=3, alpha=0.8)
-
+    
     ax_scatter.set_xlabel('Redshift z')
     ax_scatter.set_ylabel(f'{color_key} (mag)')
     ax_scatter.set_xlim(z_min, z_max)
     ax_scatter.set_ylim(c_min, c_max)
     ax_scatter.legend(loc='best', framealpha=0.9)
     ax_scatter.set_title(f'{class_name}: observer-frame colors')
-
+    
     # Marginal: color distribution (all redshifts)
     ax_color = fig.add_subplot(gs[0, 2])
-
+    
     bins_c = np.linspace(c_min, c_max, 40)
     ax_color.hist(obs_color, bins=bins_c, orientation='horizontal', density=True,
                  color='black', alpha=0.5, label='Obs')
-
+    
     for mode, (mod_cols, color, label) in mod_collections.items():
         if mod_cols is not None and len(mod_cols) > 0:
             ax_color.hist(mod_cols['color'], bins=bins_c, orientation='horizontal',
                          density=True, color=color, alpha=0.4,
                          histtype='step', lw=2, label=label)
-
+    
     ax_color.set_ylim(c_min, c_max)
     ax_color.set_xticklabels([])
     ax_color.set_yticklabels([])
@@ -962,24 +965,24 @@ def plot_redshift_color_comparison(obs_data: list[dict],
 
     # Marginal: redshift distribution
     ax_z = fig.add_subplot(gs[2, 0:2])
-
+    
     bins_z = np.linspace(z_min, z_max, 30)
     ax_z.hist(obs_z, bins=bins_z, density=True, color='black', alpha=0.5, label='Observed')
-
+    
     for mode, (mod_cols, color, label) in mod_collections.items():
         if mod_cols is not None and len(mod_cols) > 0:
             ax_z.hist(mod_cols['z'], bins=bins_z, density=True, color=color,
                      alpha=0.3, histtype='step', lw=2, label=label)
-
+    
     ax_z.set_xlabel('Redshift z')
     ax_z.set_ylabel('Density')
     ax_z.set_xlim(z_min, z_max)
     ax_z.legend(loc='best', fontsize=8)
-
+    
     # Statistics panel
     ax_stats = fig.add_subplot(gs[2, 2])
     ax_stats.axis('off')
-
+    
     stat_lines = [
         f"Color: {color_key}",
         f"N(obs): {len(obs_color)}",
@@ -993,26 +996,26 @@ def plot_redshift_color_comparison(obs_data: list[dict],
             f"  Δstd = {g.get('delta_std', np.nan):.3f}",
             f"  KS = {g.get('ks_stat', np.nan):.3f} (p={g.get('ks_pvalue', np.nan):.3f})",
         ])
-
+    
     if 'z_binned' in stats:
         stat_lines.append("")
         stat_lines.append("Redshift binned:")
         for b in stats['z_binned'].get('bins', []):
             stat_lines.append(f"  z=[{b['z_lo']:.3f},{b['z_hi']:.3f}]: "
                             f"Δμ={b['delta_mean']:.3f}, KS={b['ks_stat']:.3f}")
-
+    
     ax_stats.text(0.05, 0.95, '\n'.join(stat_lines), transform=ax_stats.transAxes,
                  fontsize=8, verticalalignment='top', fontfamily='monospace',
                  bbox=dict(boxstyle='round', facecolor='wheat', alpha=0.3))
-
+    
     plt.tight_layout()
-
+    
     safe_name = class_name.replace('/', '')
     safe_color = color_key.replace('/', '-')
     outpath = outdir / f"redshift_comp_{safe_name}_{safe_color}.pdf"
     plt.savefig(outpath, dpi=300)
     plt.close(fig)
-
+    
     return outpath
 
 
@@ -1046,26 +1049,26 @@ def analyze_class_redshifted(class_name: str, args: argparse.Namespace) -> dict 
         if not args.skip_missing:
             raise ValueError(f"No data for {class_name}")
         return None
-
+    
     print(f"Loaded {len(sn_data)} SNe with redshifts z ∈ "
           f"[{min(s['z'] for s in sn_data):.3f}, {max(s['z'] for s in sn_data):.3f}]")
-
+    
     # Extract unique redshifts for template evaluation
 #    unique_z = np.array(sorted(set(s['z'] for s in sn_data)))
     unique_z = np.array(sorted({float(s['z']) for s in sn_data}), dtype=np.float64)
     print(f"Unique redshifts: {len(unique_z)}")
-
+    
     # Generate templates in three modes
     warploader = WarpfitTemplateLoader(
         str(args.warpdir),
         version=args.version,
         suffix=args.suffix,
     )
-
+    
     mode_templates = {}
     for mode in ['raw', 'harmonize', 'draw']:
         color_mode = None if mode == 'raw' else mode
-
+        
         try:
             templates = warploader.get_templates(
                 fitclass=class_name,
@@ -1084,14 +1087,14 @@ def analyze_class_redshifted(class_name: str, args: argparse.Namespace) -> dict 
                     mode_templates[mode] = []
                     continue
             raise
-
+    
     # Determine which colors are available
     available_colors = set()
     for s in sn_data:
         available_colors.update(s['colors'].keys())
-
+    
     print(f"Available colors: {', '.join(sorted(available_colors))}")
-
+    
     # Process each color
     results = []
     for color_key in sorted(available_colors):
@@ -1100,22 +1103,22 @@ def analyze_class_redshifted(class_name: str, args: argparse.Namespace) -> dict 
         except ValueError:
             print(f"Skipping unparseable: {color_key}")
             continue
-
+        
         print(f"\nProcessing {color_key}...")
-
+        
         # Evaluate templates at observed redshifts
         # For each mode, generate redshift-matched colors
         mode_colors = {}
-
+        
         for mode, templates in mode_templates.items():
             if len(templates) == 0:
                 mode_colors[mode] = None
                 continue
-
+            
             # Number of draws: enough for smooth statistics
             #n_draw = args.n_draw_per_z if args.n_draw_per_z else max(min(len(templates), 50), 10)
             n_draw = None   # As long as possible, use all templates for each redshift
-
+            
             cols = generate_redshifted_colors(
                 templates, band1, band2, unique_z,
                 rest_phase=args.phase,
@@ -1124,23 +1127,23 @@ def analyze_class_redshifted(class_name: str, args: argparse.Namespace) -> dict 
             )
             mode_colors[mode] = cols
             print(f"  {mode}: {len(cols)} evaluations")
-
+        
         # Statistics
         stats = {}
-
+        
         # Global z-weighted comparison
         for mode in ['raw', 'harmonize', 'draw']:
             if mode_colors.get(mode) is not None and len(mode_colors[mode]) > 0:
                 stats[f'{mode}_global'] = compute_global_weighted_stats(
                     sn_data, mode_colors[mode], color_key
                 )
-
+        
         # Redshift-binned comparison (use raw as primary)
         if mode_colors.get('raw') is not None:
             stats['z_binned'] = compute_redshift_binned_stats(
                 sn_data, mode_colors['raw'], color_key, n_z_bins=args.n_z_bins
             )
-
+        
         # Plot
         plot_path = plot_redshift_color_comparison(
             sn_data,
@@ -1201,10 +1204,10 @@ def analyze_class_redshifted(class_name: str, args: argparse.Namespace) -> dict 
 def run_redshifted_comparison(args: argparse.Namespace) -> list[dict]:
     """Execute redshift-aware comparison."""
     register_all()
-
+    
     class_name = get_class_name(args.category, args.cid)
     print(f"Processing class: {class_name}")
-
+    
     results = []
     try:
         res = analyze_class_redshifted(class_name, args)
@@ -1214,7 +1217,7 @@ def run_redshifted_comparison(args: argparse.Namespace) -> list[dict]:
         print(f"ERROR: {e}")
         if not args.continue_on_error:
             raise
-
+    
     # Save statistics
     if results:
         rows = []
@@ -1231,12 +1234,12 @@ def run_redshifted_comparison(args: argparse.Namespace) -> list[dict]:
                         for k, v in g.items():
                             row[f'{mode}_{k}'] = v
                 rows.append(row)
-
+        
         stats_df = pd.DataFrame(rows)
         stats_path = args.outdir / "redshift_comparison_stats.csv"
         stats_df.to_csv(stats_path, index=False)
         print(f"\nStatistics: {stats_path}")
-
+    
     return results
 
 
@@ -1249,25 +1252,25 @@ def build_parser() -> argparse.ArgumentParser:
         description="Compare redshifted warp templates with observed SN colors.",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
-
+    
     g_class = parser.add_argument_group("class selection")
     g_class.add_argument("-c", "--category", choices=["n", "e", "w", "a"], default="n")
     g_class.add_argument("--cid", type=int, default=11)
-
+    
     # Paths
     parser.add_argument("--warpdir", type=Path,
                         default=Path("/Users/jnordin/data/models/sncosmo/warpmod/v4"))
     parser.add_argument("--outdir", type=Path, default=Path("."))
     parser.add_argument("--fit-json-pattern", type=str,
                         default="/Users/jnordin/data/models/sncosmo/btsfitsv{version}_{class_name}.json")
-
+    
     # Template sampling
     parser.add_argument("--template-selection", default='all')
     parser.add_argument("--snbasis-selection", default="all")
     parser.add_argument("--random-seed", type=int, default=42)
     parser.add_argument("--version", default="4")
     parser.add_argument("--suffix", default="_col")
-
+    
     # Redshifted evaluation
     parser.add_argument("--phase", type=float, default=0,
                         help="Rest-frame phase relative to peak (days)")
@@ -1275,17 +1278,17 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Template draws per redshift (default: min(N_templates, 50))")
     parser.add_argument("--n-z-bins", type=int, default=4,
                         help="Number of redshift bins for binned statistics")
-
+    
     # Data selection
     parser.add_argument("--use-z-limits", action="store_true", default=True)
     parser.add_argument("--no-z-limits", dest="use_z_limits", action="store_false")
     parser.add_argument("--peak-good-only", action="store_true", default=True)
     parser.add_argument("--include-bad-peak", dest="peak_good_only", action="store_false")
-
+    
     # Error handling
     parser.add_argument("--skip-missing", action="store_true")
     parser.add_argument("--continue-on-error", action="store_true")
-
+    
     return parser
 
 
@@ -1293,7 +1296,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     args.outdir.mkdir(parents=True, exist_ok=True)
-
+    
     try:
         results = run_redshifted_comparison(args)
         print(f"\nCompleted: {len(results)} classes")

@@ -8,9 +8,11 @@ correlations. Designed for batch execution and comparative analysis.
 
 import argparse
 import json
+import os
 import sys
 import traceback
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Iterator
 
@@ -18,9 +20,16 @@ import numpy as np
 import pandas as pd
 
 # Import from your existing module
-from templatecreation_III_colors import (
+from templatecreation_III_colors import (  
     CLASS_MAP,
+    apply_filter_pipeline,
+    build_parser,
+    compute_ebv_correlations,
+    fit_emg,
+    fit_emg_and_store,
     get_class_name,
+    plot_ebv_correlation,
+    plot_emg_fit,
     register_all,
     run_analysis,
 )
@@ -41,22 +50,22 @@ class TemplateConfig:
     colband: tuple[str, str]
     n_draws: int
     random_state: int
-
+    
     @property
     def class_name(self) -> str:
         return get_class_name(self.category, self.cid)
-
+    
     @property
     def colband_str(self) -> str:
         return ",".join(self.colband)
-
+    
     def to_key(self) -> str:
         """Unique identifier for this configuration."""
         ts = str(self.template_selection).replace("-", "neg")
         ss = str(self.snbasis_selection)
         q = self.min_fit_quality or "none"
         return f"{self.class_name}_ts{ts}_ss{ss}_q{q}_{self.colband[0]}{self.colband[1]}_nd{self.n_draws}_rs{self.random_state}"
-
+    
     def to_dict(self) -> dict:
         return {
             "class_name": self.class_name,
@@ -126,16 +135,16 @@ def generate_test_grid(
     max_configs: int | None = None,
 ) -> Iterator[TemplateConfig]:
     """Generate filtered parameter combinations for testing."""
-
+    
     if categories is None:
         categories = list(CLASS_MAP.keys())
-
+    
     if cids is None:
         cids = {cat: list(range(len(CLASS_MAP[cat]))) for cat in categories}
-
+    
     bands = restrict_bands or color_band_pairs()
     qualities = restrict_qualities or quality_tier_values()
-
+    
     count = 0
     for cat in categories:
         for cid in cids.get(cat, []):
@@ -144,7 +153,7 @@ def generate_test_grid(
                     # Skip incompatible combinations: "all" with large N
                     if ts == "all" and ss != "all":
                         continue  # Test all templates with all SN basis only
-
+                    
                     for q in qualities:
                         for band1, band2 in bands:
                             for nd in n_draws_values():
@@ -152,7 +161,7 @@ def generate_test_grid(
                                     # Subsample: test fewer random states for expensive configs
                                     if nd >= 200 and rs != 42:
                                         continue
-
+                                    
                                     config = TemplateConfig(
                                         category=cat,
                                         cid=cid,
@@ -175,7 +184,7 @@ def generate_focused_grid(
     base_config: TemplateConfig | None = None,
 ) -> Iterator[TemplateConfig]:
     """Vary one parameter while holding others fixed."""
-
+    
     if base_config is None:
         base_config = TemplateConfig(
             category="n",
@@ -187,7 +196,7 @@ def generate_focused_grid(
             n_draws=100,
             random_state=42,
         )
-
+    
     if class_name:
         # Find category/cid for class_name
         for cat, classes in CLASS_MAP.items():
@@ -203,7 +212,7 @@ def generate_focused_grid(
                     random_state=base_config.random_state,
                 )
                 break
-
+    
     vary_map = {
         "template_selection": template_selection_values(),
         "snbasis_selection": snbasis_selection_values(),
@@ -212,10 +221,10 @@ def generate_focused_grid(
         "n_draws": n_draws_values(),
         "random_state": random_state_values(),
     }
-
+    
     if vary_one not in vary_map:
         raise ValueError(f"vary_one must be one of {list(vary_map.keys())}")
-
+    
     for val in vary_map[vary_one]:
         kwargs = {
             "category": base_config.category,
@@ -228,7 +237,7 @@ def generate_focused_grid(
             "random_state": base_config.random_state,
         }
         kwargs[vary_one] = val
-
+        
         yield TemplateConfig(**kwargs)
 
 
@@ -258,14 +267,14 @@ def run_single_test(
 ) -> TestResult:
     """Execute one test configuration with full error capture."""
     import time
-
+    
     start = time.time()
     toskip = toskip or []
-
+    
     # Build synthetic args namespace
     class Args:
         pass
-
+    
     args = Args()
     args.category = config.category
     args.cid = config.cid
@@ -282,10 +291,10 @@ def run_single_test(
     args.fit_csv = args.outdir / "emg_fits.csv"
     args.no_progress = True
     args.n_draws = config.n_draws
-
+    
     try:
         results = run_analysis(args)
-
+        
         return TestResult(
             config=config,
             success=True,
@@ -295,7 +304,7 @@ def run_single_test(
             n_colors=results['n_colors'],
             runtime_seconds=time.time() - start,
         )
-
+        
     except Exception as e:
         return TestResult(
             config=config,
@@ -311,20 +320,20 @@ def run_single_test(
 
 def compare_results(results: list[TestResult], outdir: Path) -> pd.DataFrame:
     """Generate comparison table and sensitivity metrics."""
-
+    
     records = []
     for r in results:
         base = r.config.to_dict()
         base["success"] = r.success
         base["runtime_seconds"] = r.runtime_seconds
-
+        
         if r.success and r.emg_params:
             base["K"] = r.emg_params["K"]
             base["loc"] = r.emg_params["loc"]
             base["scale"] = r.emg_params["scale"]
             base["n_templates"] = r.n_templates
             base["n_colors"] = r.n_colors
-
+            
             # E(B-V) polynomial sensitivity: coefficient of variation
             if r.ebv_poly:
                 base["ebv_poly_range"] = max(r.ebv_poly) - min(r.ebv_poly)
@@ -337,49 +346,49 @@ def compare_results(results: list[TestResult], outdir: Path) -> pd.DataFrame:
             base["loc"] = np.nan
             base["scale"] = np.nan
             base["error"] = r.error
-
+        
         records.append(base)
-
+    
     df = pd.DataFrame(records)
-
+    
     # Save full results
     df.to_csv(outdir / "comparison_results.csv", index=False)
-
+    
     # Generate sensitivity report
     if len(df) > 1 and df["success"].sum() > 1:
         report = generate_sensitivity_report(df)
         with open(outdir / "sensitivity_report.json", "w") as f:
             json.dump(report, f, indent=2, default=str)
-
+    
     return df
 
 
 def generate_sensitivity_report(df: pd.DataFrame) -> dict:
     """Compute parameter sensitivity metrics from results."""
-
+    
     report = {
         "n_total": len(df),
         "n_success": int(df["success"].sum()),
         "n_failed": int((~df["success"]).sum()),
         "by_parameter": {},
     }
-
+    
     # Group by each parameter and compute variance in outputs
-    for param in ["template_selection", "snbasis_selection",
+    for param in ["template_selection", "snbasis_selection", 
                   "min_fit_quality", "colband1", "n_draws", "random_state"]:
         if param not in df.columns:
             continue
-
+            
         grouped = df[df["success"]].groupby(param).agg({
             "K": ["mean", "std", "count"],
             "loc": ["mean", "std"],
             "scale": ["mean", "std"],
             "n_templates": ["mean", "std"],
         })
-
+        
         # Flatten column names
         grouped.columns = ["_".join(c).strip() for c in grouped.columns.values]
-
+        
         report["by_parameter"][param] = {
             "n_groups": len(grouped),
             "K_cv_max": float(grouped["K_std"].max() / grouped["K_mean"].abs().max()) if grouped["K_mean"].abs().max() > 0 else 0,
@@ -387,15 +396,15 @@ def generate_sensitivity_report(df: pd.DataFrame) -> dict:
             "scale_cv_max": float(grouped["scale_std"].max() / grouped["scale_mean"].max()) if grouped["scale_mean"].max() > 0 else 0,
             "group_summary": grouped.to_dict(),
         }
-
+    
     # Identify most sensitive parameter
     sensitivities = {
-        p: d["K_cv_max"] + d["loc_std_max"]
+        p: d["K_cv_max"] + d["loc_std_max"] 
         for p, d in report["by_parameter"].items()
     }
     if sensitivities:
         report["most_sensitive_parameter"] = max(sensitivities, key=sensitivities.get)
-
+    
     return report
 
 
@@ -408,13 +417,13 @@ def build_test_parser() -> argparse.ArgumentParser:
         description="Systematic testing of warptemplate model parameters.",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
-
+    
     # Mode selection
     parser.add_argument(
         "--mode", choices=["grid", "focused", "single"], default="focused",
         help="Test mode: full grid, vary-one-parameter, or single config"
     )
-
+    
     # Class selection (same as base)
     g_class = parser.add_argument_group("class selection")
     g_class.add_argument(
@@ -423,12 +432,12 @@ def build_test_parser() -> argparse.ArgumentParser:
     g_class.add_argument("--cid", type=int, default=11)
     g_class.add_argument("--class-name", default=None,
                         help="Override category/cid with explicit class name")
-
+    
     # Parameter restriction
     g_restrict = parser.add_argument_group("parameter restriction")
     g_restrict.add_argument(
         "--vary-one", default="template_selection",
-        choices=["template_selection", "snbasis_selection",
+        choices=["template_selection", "snbasis_selection", 
                 "min_fit_quality", "colband", "n_draws", "random_state"],
         help="Parameter to vary in focused mode"
     )
@@ -452,7 +461,7 @@ def build_test_parser() -> argparse.ArgumentParser:
     g_restrict.add_argument(
         "--random-state", type=int, default=42,
     )
-
+    
     # Grid mode options
     g_grid = parser.add_argument_group("grid mode options")
     g_grid.add_argument(
@@ -463,11 +472,11 @@ def build_test_parser() -> argparse.ArgumentParser:
         "--categories", nargs="+", default=None,
         choices=["n", "e", "w", "a"],
     )
-
+    
     # Execution
     g_exec = parser.add_argument_group("execution")
     g_exec.add_argument(
-        "--warpdir", type=Path,
+        "--warpdir", type=Path, 
         default=Path("/Users/jnordin/data/models/sncosmo/warpmod/v4"),
     )
     g_exec.add_argument(
@@ -488,17 +497,17 @@ def build_test_parser() -> argparse.ArgumentParser:
         "--dry-run", action="store_true",
         help="Print configurations without executing"
     )
-
+    
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_test_parser()
     args = parser.parse_args(argv)
-
+    
     register_all()
     args.outdir.mkdir(parents=True, exist_ok=True)
-
+    
     # Build configuration generator
     if args.mode == "single":
         band1, band2 = args.colband.split(",")
@@ -512,7 +521,7 @@ def main(argv: list[str] | None = None) -> int:
             n_draws=args.n_draws,
             random_state=args.random_state,
         )]
-
+        
     elif args.mode == "focused":
         base = TemplateConfig(
             category=args.category,
@@ -529,7 +538,7 @@ def main(argv: list[str] | None = None) -> int:
             vary_one=args.vary_one,
             base_config=base,
         ))
-
+        
     else:  # grid
         cids = None
         if args.categories:
@@ -539,41 +548,41 @@ def main(argv: list[str] | None = None) -> int:
             cids=cids,
             max_configs=args.max_configs,
         ))
-
+    
     print(f"Generated {len(configs)} test configurations")
-
+    
     if args.dry_run:
         for cfg in configs:
             print(f"  {cfg.to_key()}")
         return 0
-
+    
     # Execute tests
     results = []
     for i, cfg in enumerate(configs):
         print(f"\n[{i+1}/{len(configs)}] Testing: {cfg.to_key()}")
-
+        
         # Resume check
         test_outdir = args.outdir / cfg.to_key()
         if args.resume and (test_outdir / "comparison_results.csv").exists():
             print("  Skipping (already exists)")
             continue
-
+        
         result = run_single_test(cfg, args.warpdir, args.outdir, args.version)
         results.append(result)
-
+        
         if result.success:
             print(f"  Success: K={result.emg_params['K']:.3f}, "
                   f"loc={result.emg_params['loc']:.3f}, "
                   f"n_templates={result.n_templates}")
         else:
             print(f"  FAILED: {result.error[:200]}")
-
+    
     # Final comparison
     if len(results) > 1:
         df = compare_results(results, args.outdir)
         print(f"\nComparison saved to {args.outdir / 'comparison_results.csv'}")
         print(f"Success rate: {df['success'].mean():.1%}")
-
+        
         if df["success"].sum() > 1:
             print("\nParameter sensitivity ranking:")
             with open(args.outdir / "sensitivity_report.json") as f:
@@ -581,9 +590,11 @@ def main(argv: list[str] | None = None) -> int:
             for param, metrics in report.get("by_parameter", {}).items():
                 print(f"  {param}: K_cv_max={metrics['K_cv_max']:.3f}, "
                       f"loc_std_max={metrics['loc_std_max']:.3f}")
-
+    
     return 0
 
 
 if __name__ == "__main__":
     sys.exit(main())
+
+    

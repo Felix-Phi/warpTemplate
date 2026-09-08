@@ -11,8 +11,8 @@ for specified class combinations.
 import argparse
 import json
 import pickle
-import re
-import os
+import re, os
+import sys
 import warnings
 from pathlib import Path
 from typing import Optional, List
@@ -21,7 +21,9 @@ from typing import Optional, List
 import numpy as np
 import pandas as pd
 import pymongo
+import seaborn as sns
 import sncosmo
+from astropy.cosmology import Planck13 as cosmo
 from astropy.table import Table
 from iminuit.util import IMinuitWarning
 from scipy.stats.distributions import chi2
@@ -64,7 +66,7 @@ MIN_DRAW_PROB = 10**-99.    # Looks small, but thats how xchi2 survival function
 GOOD_WARPFIT_SF = 0.5
 
 # Fit properties for warped model
-# Note that hostebv is not included - it should be absorbed into the warp correction
+# Note that hostebv is not included - it should be absorbed into the warp correction 
 FITPROP = ["t0", "amplitude"]
 
 # Max phases for warpfit, should probably be class depentent
@@ -77,8 +79,6 @@ MAX_PHASES = {
 # ─── Argument parsing ────────────────────────────────────────────────────────
 
 def parse_args():
-    """Parse command-line options for one v4 coefficient-construction run."""
-
     parser = argparse.ArgumentParser(description="Extract warp template coefficients")
     parser.add_argument(
         "--classwidth",  "--cw",
@@ -90,8 +90,8 @@ def parse_args():
         type=int, default=11, help="Class index to process")
     parser.add_argument(
         '--version', '-v',
-        default=os.environ.get('VERSION', 4),
-        help='Version string for input and output files (default: $VERSION or 4)'
+        default=os.environ.get('VERSION', 5),
+        help='Version string for input and output files (default: $VERSION or 5)'
     )
     parser.add_argument(
         "--fit-host-dust", action="store_true", default=True,
@@ -248,26 +248,26 @@ def evaluate_gap_physicality(model, t_start, t_end, f_start, f_end,
     """
     t_eval = np.linspace(t_start, t_end, n_eval)
     flux = model.bandflux(band, t_eval, zp=zp, zpsys=zpsys)
-
+    
     modf_start, modf_end = flux[0], flux[-1]
-
+    
     # Linear interpolation baseline
     f_linear = np.linspace(modf_start, modf_end, n_eval)
-
+    
     # Deviation from linear trend
     deviation = flux - f_linear
     max_dev_idx = np.argmax(np.abs(deviation))
     max_dev = np.abs(deviation[max_dev_idx])
-
+    
     # Relative to mean flux in gap
     rel_dev = max_dev / (np.mean(flux) + 1e-10)
 
     # Relative to flux evolution between gap limits
     evo_dev = max_dev / abs(f_start-f_end)
-
+    
     # Sign: positive = bump, negative = dip vs. linear
     sign = np.sign(deviation[max_dev_idx])
-
+    
     return {
         'max_abs_deviation': max_dev,
         'relative_deviation': rel_dev,
@@ -291,9 +291,9 @@ def find_band_gaps(band_table, min_gap):
     return gaps
 
 
-def screen_model_gaps(data_table, model,
-                      tmin, tmax,
-                      min_gap=5,
+def screen_model_gaps(data_table, model, 
+                      tmin, tmax, 
+                      min_gap=5, 
                       rel_dev_threshold=0.5,
                       evo_dev_threshold=10,
                       bands=None):
@@ -305,9 +305,9 @@ def screen_model_gaps(data_table, model,
     """
     if bands is None:
         bands = np.unique(data_table['band'])
-
+    
     flagged = []
-
+    
     for b in bands:
 #        print('...', b)
 
@@ -316,7 +316,7 @@ def screen_model_gaps(data_table, model,
         mask = data_table['band'] == b
         if np.sum(mask) < 2:
             continue  # Need at least 2 points to define a gap
-
+            
         gaps = find_band_gaps(data_table[mask], min_gap)
 
 
@@ -344,7 +344,7 @@ def screen_model_gaps(data_table, model,
             if b in ['ztfg','ztfr']:
                 if (data_table['time'][mask][0]-tmin)>min_gap:
                     results, t_eval, flux = evaluate_gap_physicality(
-                        model, tmin, data_table['time'][mask][0],
+                        model, tmin, data_table['time'][mask][0],  
                         model.bandflux(b, tmin, zp=25, zpsys='ab'), data_table['flux'][mask][0], b  # single band
                     )
                     if ( results['relative_deviation'] > rel_dev_threshold or results['flux_range'][1]>1.5*data_table['flux'][mask][0]
@@ -356,7 +356,7 @@ def screen_model_gaps(data_table, model,
                             'evolution_deviation': results['evolution_deviation'],
                             'max_rel_deviation': results['relative_deviation'],
                             'deviation_sign': results['deviation_sign'],
-                            'non_monotonic': results['non_monotonic'],
+                            'non_monotonic': results['non_monotonic'], 
                             'preflux_scale':  results['flux_range'][1] / data_table['flux'][mask][0]
                         })
         except ValueError:
@@ -364,7 +364,7 @@ def screen_model_gaps(data_table, model,
             pass
 
 
-
+    
     return flagged
 
 # ─── Photometry retrieval ────────────────────────────────────────────────────
@@ -442,26 +442,26 @@ def truncate_after_gap(table, max_sep, time_col='time'):
     Sort by time, find first gap > max_sep days, keep everything before it.
     """
     t = table[time_col]
-
+    
     # Sort and track original indices
     sort_idx = np.argsort(t)
     t_sorted = t[sort_idx]
-
+    
     # Find gaps
     gaps = np.diff(t_sorted)
     gap_idx = np.where(gaps > max_sep)[0]
-
+    
     if len(gap_idx) == 0:
         return table  # No large gap found
-
+    
     # Keep up to and including the point before the first gap
     cutoff = gap_idx[0] + 1  # +1 because np.diff reduces length by 1
     keep_idx = sort_idx[:cutoff]
 
 #    print('... truncating after gap of {:.2f} days at day {}, keeping {} points'.format(
 #        gaps[gap_idx[0]], t_sorted[gap_idx[0]]-t_sorted[0], len(keep_idx)
-#    ))
-
+#    ))  
+    
     return table[np.sort(keep_idx)]  # Restore original order if desired
 
 
@@ -492,7 +492,7 @@ def apply_floor_and_normalize(p, floor):
 KEYS_TO_CUT_ROW = [
     "Index", "chisq", "ndof", "_10", "earlydet", "peakbands",
     "presum", "postsum", "thendet", "postdet", "aic",
-    "peakchisqdof", "peakaic", "goodfit", "wresult",
+    "peakchisqdof", "peakaic", "goodfit", "wresult", 
 ]
 
 KEYS_TO_CUT_MDICT = [
@@ -604,10 +604,10 @@ def process_single_sn(
             print(f"Failed to create warped model for {row['id']} with {row['model']}")
             continue
 
-        # We now evaluate how well the warped model match the data
+        # We now evaluate how well the warped model match the data 
         # To make the comparison fair we only use times that were used in the warpfit (i.e. the phase range used to fit the warp)
-        # NOTE: This might not be the ideal choice - one could also check how well the model
-        # works outside this bounds. But we have not adapted it for this...
+        # NOTE: This might not be the ideal choice - one could also check how well the model 
+        # works outside this bounds. But we have not adapted it for this... 
         fitted_time_mask  = (tab["time"] >= mdict['warpfit_tmin']) & (tab["time"] <= mdict['warpfit_tmax'])
 
         try:
@@ -616,7 +616,7 @@ def process_single_sn(
             continue
 
         # Phase coverage checks
-        # For a real check, should really limit to the range which was used when constructing
+        # For a real check, should really limit to the range which was used when constructing 
         # fit
         t0 = wresult["parameters"][1]
         # The fitted peak needs to be within the bounds of the data used for the fit
@@ -631,7 +631,7 @@ def process_single_sn(
         if (tab["time"][fitted_time_mask].max() - tab['time'][fitted_time_mask].min()) < 20:
             continue
 
-        # Assess fit quality.
+        # Assess fit quality. 
         row["sf"] = chi2.sf(wresult["chisq"], wresult["ndof"])
         chicomp["prechi"].append(row["chidof"])
         chicomp["postsf"].append(row["sf"])
@@ -640,23 +640,23 @@ def process_single_sn(
         row["wresult"] = wresult
 
 
-        # Make inspection plot - later parameterize
+        # Make inspection plot - later parameterize        
         import matplotlib.pyplot as plt
         plotname = '{}_{}_{}_{}_{:.2}_{:.2}.png'.format(
-                row['id'],
+                row['id'], 
                 row["sf"] > min_draw_prob,
                 row["sf"] > good_warpfit_sf,
                 row["model"],
                 wresult["chisq"] / wresult["ndof"], row["sf"]
             )
-
+        
         # Evaluate fit quality - three cateogiry, default bad
         fiteval = 'poor'
         fout = os.path.join('/Users/jnordin/tmp/wmod/bad',plotname)
-        if screen_model_gaps(
-                tab[fitted_time_mask], wfitted_model,
+        if (varflag:=screen_model_gaps(
+                tab[fitted_time_mask], wfitted_model, 
                 mdict['warpfit_tmin'], mdict['warpfit_tmax'],
-                min_gap=5, rel_dev_threshold=0.5, evo_dev_threshold=100):
+                min_gap=5, rel_dev_threshold=0.5, evo_dev_threshold=100)):
             fiteval = 'var'
             fout = os.path.join('/Users/jnordin/tmp/wmod/var',plotname)
         elif row["sf"] > 10**-99 and (wresult["chisq"] / wresult["ndof"]) < 8:
@@ -720,7 +720,7 @@ def main():
     df_bts = load_bts_data(args.bts_file)
     classlist = df_bts[f"type_{args.classwidth}"].unique()
     print('Available classes:', classlist   )
-
+    
     class_name = classlist[args.cid]
 
     print(f"Target class {class_name} from category type_{args.classwidth} (index {args.cid})")

@@ -2,6 +2,7 @@
 """Calculate Type Ia SN magnitude difference between two phases using sncosmo."""
 
 import sncosmo
+import numpy as np
 
 
 def mag_diff_between_phases(
@@ -17,7 +18,7 @@ def mag_diff_between_phases(
 ) -> float:
     """
     Calculate magnitude difference with host and MW dust extinction.
-
+    
     Parameters
     ----------
     hostebv, hostr_v : float
@@ -25,7 +26,7 @@ def mag_diff_between_phases(
     """
     # Initialize source
     source = sncosmo.get_source(source_name)
-
+    
     # Create model with dust effects
     dust = sncosmo.CCM89Dust()
     model = sncosmo.Model(
@@ -34,22 +35,22 @@ def mag_diff_between_phases(
         effect_names=['host'],
         effect_frames=['rest']
     )
-
+    
     # Set parameters
     model.update({
         'z': z,
         'hostebv': hostebv,
         'hostr_v': hostr_v,
     })
-
+    
     # SALT2/SALT3 parameters
     if source_name.startswith(("salt2", "salt3")):
         model.update({'x1': x1, 'c': c})
-
+    
     # Calculate magnitudes
     mag1 = model.bandmag(band, 'ab', phase1)
     mag2 = model.bandmag(band, 'ab', phase2)
-
+    
     return mag2 - mag1
 
 
@@ -74,7 +75,7 @@ def main():
         hostr_v=2.5,  # typical SN Ia host value
     )
     print(f"Magnitude diff for a SN Ia at z {z} with host E(B-V) {hostebv} between phase {phase1} and {phase2}: Δm = {dm:+.3f} mag")
-
+    
 
     print("\n--- Impact of host E(B-V) on Δm(0→20d) when changing host extinction---")
 
@@ -82,13 +83,13 @@ def main():
     print("\n--- Impact of host E(B-V) on Δm(0→20d) ---")
     for hostebv in [0.0, 0.1, 0.3, 0.5]:
         dm = mag_diff_between_phases(
-            band="sdss::r",
-            phase1=0.0,
-            phase2=20.0,
+            band="sdss::r", 
+            phase1=0.0, 
+            phase2=20.0, 
             hostebv=hostebv
         )
         print(f"  hostebv={hostebv:.1f}: Δm = {dm:+.3f}")
-
+    
     # Wavelength-dependent extinction: bluer bands dim more
     print("\n--- Band-dependent Δm with hostebv=0.2 ---")
     for band in ["sdss::u", "sdss::g", "sdss::r", "sdss::i"]:

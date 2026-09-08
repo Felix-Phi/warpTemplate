@@ -6,6 +6,9 @@ derives E(B-V) correction polynomials, and stores updated warp coefficient files
 """
 
 import argparse
+import os
+import pickle
+import re
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -14,12 +17,12 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import sncosmo
-from scipy.optimize import minimize_scalar
+from scipy.optimize import curve_fit, minimize_scalar
 from scipy.stats import exponnorm
 
 #import tqdm
 
-from warptemplate import WarpfitTemplateLoader, register_all
+from warptemplate import WarpfitTemplateLoader, add_warpclasses, register_all
 
 
 # -----------------------------------------------------------------------------
@@ -215,6 +218,8 @@ def plot_ebv_correlation(
     """Generate E(B-V) correlation plot. Returns output path."""
     x = df['targetcol'] - df['natcol']
     y = df['ebvfit']
+    z = df['natcol']
+
     # Class-specific masking for fit
     mask = np.ones(len(x), dtype=bool)
     if class_name in ['SLSN-I', 'SLSN-II', 'SLSN (e)', 'SLSN (w)']:
@@ -266,6 +271,7 @@ def color_with_ebv(
         warped_model.bandmag(band1, 'ab', t0_1)
         - warped_model.bandmag(band2, 'ab', t0_2)
     )
+
 
 def _get_progress_bar(iterable, desc: str, total: int | None = None, disable: bool = False):
     """Wrapper for tqdm with graceful fallback."""
@@ -440,9 +446,9 @@ def run_analysis(args: argparse.Namespace) -> dict:
             print(f'skipping {modid}')
             continue
 
-        # As peak phase, consistently use the peak in ztfg.
+        # As peak phase, try to continously use peak in ztfg 
         t0 = t['model'].source.peakphase('ztfg')
-        peakphases[modid] = t0
+        peakphases[modid] = t0 
 
         t['model'].set(z=0)
         cols[modid] = (
@@ -491,6 +497,7 @@ def run_analysis(args: argparse.Namespace) -> dict:
 
     # Augment warp data with peak colors
     safe_class = class_name.replace("/", "")
+    
     # Use public API for data mutation
     warpcoeff = warploader.get_warpcoeff(safe_class)
 

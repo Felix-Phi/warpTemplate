@@ -5,15 +5,18 @@ import sncosmo
 import warnings
 from astropy.table import Table
 from typing import Optional
+from scipy.interpolate import RectBivariateSpline as Spline2d
 from scipy.interpolate import make_smoothing_spline
 from sncosmo.fitting import DataQualityError
 
 from sklearn.gaussian_process import GaussianProcessRegressor
 from sklearn.gaussian_process.kernels import RBF, WhiteKernel, ConstantKernel, Matern
+from sklearn.gaussian_process.kernels import Matern, RBF, RationalQuadratic
 from sklearn.exceptions import ConvergenceWarning
+        
 
-
-from typing import TypedDict, Dict, List
+from typing import TypedDict, Dict, List, Optional
+import numpy as np
 import numpy.typing as npt
 
 
@@ -149,7 +152,7 @@ def get_spline_interp(phase, corr, dcorr, outphase, lam=3.0, lam_end=None,
         Smoothing parameter at phase maximum. If None, uses lam (uniform).
         Values > lam yield stronger smoothing at late phases.
     lam_power : float, optional
-        Power-law index for λ(phase) interpolation.
+        Power-law index for λ(phase) interpolation. 
         1 = linear ramp (default); >1 = sharper transition; <1 = gradual.
     gap_scale : float, optional
         Additional gap-adaptive scaling (0 = off, from previous version).
@@ -331,7 +334,7 @@ def old_get_gp_interp(phase, corr, dcorr, outphase, lam=None,
     lam : any, optional
         Ignored. Present for call compatibility with spline variant.
     length_scale_max: Prevent length scale to hit ceiling
-    kernel_type: Which kernel
+    kernel_type: Which kernel 
 
     Returns
     -------
@@ -368,10 +371,10 @@ def old_get_gp_interp(phase, corr, dcorr, outphase, lam=None,
         k_smooth = Matern(length_scale=ptp/4, nu=1.5, length_scale_bounds=(ls_min, ls_max))
     elif kernel_type == 'rq':
         from sklearn.gaussian_process.kernels import RationalQuadratic
-        k_smooth = RationalQuadratic(length_scale=ptp/4, alpha=1.0,
+        k_smooth = RationalQuadratic(length_scale=ptp/4, alpha=1.0, 
                                      length_scale_bounds=(ls_min, ls_max),
                                      alpha_bounds=(1e-5, 1e3))
-
+    
     kernel = ConstantKernel(1.0, (1e-3, 1e3)) * k_smooth + \
              WhiteKernel(noise_level=1.0, noise_level_bounds=(1e-5, 1e2))
 
@@ -404,7 +407,7 @@ def old2_get_gp_interp(phase, corr, dcorr, outphase, lam=None,
     corr = np.asarray(corr)
     dcorr = np.asarray(dcorr)
     outphase = np.asarray(outphase)
-
+    
     # Noise floor prevents singular matrices
     #dcorr = np.clip(dcorr, np.median(dcorr) * 0.05, None)
 
@@ -413,11 +416,11 @@ def old2_get_gp_interp(phase, corr, dcorr, outphase, lam=None,
     #ls_start = np.ptp(phase)/4
     #ls_min = np.min(np.diff(np.sort(phase)))
     #ls_max = ptp * 10
-    # Self defined
+    # Self defined 
     ls_start, ls_min, ls_max = 3, 0.1, 50
-
-    from sklearn.gaussian_process.kernels import Matern, RBF
-
+    
+    from sklearn.gaussian_process.kernels import Matern, RBF, RationalQuadratic
+    
     if kernel_type == 'matern52':
         k_smooth = Matern(length_scale=ls_start, nu=2.5,
                          length_scale_bounds=(ls_min, ls_max))
@@ -427,12 +430,12 @@ def old2_get_gp_interp(phase, corr, dcorr, outphase, lam=None,
     elif kernel_type == 'rbf':
         k_smooth = RBF(length_scale=ls_start,
                       length_scale_bounds=(ls_min, ls_max))
-
+    
     # No WhiteKernel—noise is fixed via alpha
 #    amp_prior = (1e-3, 1e3)
     amp_prior = (0.1, 1e3)
     kernel = ConstantKernel(1.0, amp_prior) * k_smooth
-
+    
     gp = GaussianProcessRegressor(
         kernel=kernel,
         alpha=dcorr ** 2,  # FIXED heteroscedastic noise
@@ -440,9 +443,9 @@ def old2_get_gp_interp(phase, corr, dcorr, outphase, lam=None,
         normalize_y=True,
         random_state=42
     )
-
+    
     gp.fit(phase.reshape(-1, 1), corr)
-
+    
     return gp.predict(outphase.reshape(-1, 1), return_std=True)
 
 
@@ -450,7 +453,7 @@ def old2_get_gp_interp(phase, corr, dcorr, outphase, lam=None,
 # Main function
 # ============================================================
 
-def get_template_correction(
+def get_template_correction( 
     tab: Table,
     templatename: str,
     z: float,
@@ -627,7 +630,7 @@ def get_template_correction(
 
     ------------------------------------------------------------------
     """
-
+    
     if max_phases is None:
         max_phases = [-20., 100.]
 
@@ -686,7 +689,7 @@ def get_template_correction(
         )
 
         # Filter large single outliers - is this necessary? At this stage we have not corrected the model
-        # so this could be very different
+        # so this could be very different 
         # Flux filtering
         pulls = (
             tab['flux'] -
@@ -696,7 +699,7 @@ def get_template_correction(
         iNorm = np.abs(pulls) < pull_cut
         # Template can ignore first detection by finding peak later, causing first elements to get offset.
         # Ensure first limits are true (have not found outliers there so far)
-        if not iNorm[0]:
+        if iNorm[0]==False:
             print('... ensuring first points not pull cut')
             first_true = np.argmax(iNorm) if np.any(iNorm) else len(iNorm)
             iNorm[:first_true] = True
@@ -793,7 +796,7 @@ def get_template_correction(
         band_err = list(err_frac[iTot][iBand])
         band_phase = list((tab['time'][iTot][iBand] - mdict['t0']) / (1 + z))
 
-
+        
 
         # Fitted model fluxex could be zero, meaning infinite correction factors. This can cause issues for interpolation.
         # Cut phases with infinnite correction factors. This can happen if the fitted model is very faint at some phases, which can occur for example in the late-time tails of light curves.

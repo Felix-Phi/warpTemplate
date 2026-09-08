@@ -15,11 +15,13 @@ import pandas as pd
 import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
+import seaborn as sns
 import re
 import json
 import pymongo
 import sncosmo
 from datetime import datetime
+from astropy.cosmology import Planck13 as cosmo
 from sncosmo.fitting import DataQualityError
 from ampel.ztf.util.ZTFIdMapper import ZTFIdMapper
 from ampel.ztf.view.ZTFFPTabulator import ZTFFPTabulator
@@ -177,9 +179,15 @@ def main():
     # Pipeline parameters
     include_sigma = 3
 
+    min_tot = 6.
+    min_early = 1.
+    earlytime = 15
+    min_bands = 2
+
     phaserange = 60
     intdisp = 0.10
     fracdisp = True
+    peak_chicut = 100.0
 
     gp_length_scale = 10.0
     peakflux_iter = 0
@@ -202,8 +210,7 @@ def main():
     db = getattr(client, args.mongodb)
 
     to_reject = []
-    for rejected_names in SN_REJECT.values():
-        to_reject.extend(rejected_names)
+    [to_reject.extend(l) for key, l in SN_REJECT.items()]
     print('Going to veto {} sne from the initial list'.format(len(to_reject)))
 
     # Setup models
@@ -343,7 +350,7 @@ def main():
                     tab, m,
                     modelpar['fitprop'],
                     bounds=bounds)
-            except (RuntimeError, ValueError, KeyError, DataQualityError):
+            except (RuntimeError, ValueError, KeyError, DataQualityError) as e:
                 print('.. fit fail', modelname)
                 results[modelname].append({
                     'id': name,
@@ -461,7 +468,7 @@ def main():
                 else:
                     fout = os.path.join(plotdir, 'badpeak', plotname)
 
-                sncosmo.plot_lc(tab, model=fitted_model, errors=result.errors)
+                fig = sncosmo.plot_lc(tab, model=fitted_model, errors=result.errors)
                 plt.axvline(x=fitpeaktime - fitted_model.get('t0'))
                 plt.savefig(fout)
                 plt.close()
